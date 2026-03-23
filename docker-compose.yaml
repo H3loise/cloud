@@ -1,15 +1,90 @@
 services:
-    redis:
-      image: redis:7-alpine
+  vote:
+    build: ./vote
+    networks:
+       - front-net
+       - back-net
+    depends_on:
+      redis:
+        condition: service_healthy
 
-    db:
-      image: postgres:15-alpine
-      environment:
-        POSTGRES_USER: postgres
-        POSTGRES_PASSWORD: postgres
-        POSTGRES_DB: postgres
-      volumes:
-        - db-data:/var/lib/postgresql/data
+  result:
+    build: ./result
+    networks:
+      - front-net
+      - back-net
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker:
+    build: 
+      context: ./worker
+      # Si pas de buildplatform :
+      args:
+        - BUILDPLATFORM=${BUILDPLATFORM:-linux/amd64} 
+        - TARGETPLATFORM=${TARGETPLATFORM:-linux/amd64}
+        - TARGETARCH=${TARGETARCH:-amd64}
+    networks:
+      - back-net
+    depends_on:
+      redis:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+
+  seed:
+    build: 
+      context: ./seed-data
+    networks:
+      - front-net
+    depends_on:
+      vote:
+        condition: service_started
+
+  nginx:
+    build: ./nginx
+    ports:
+      - "80:80"
+    networks:
+      - front-net
+    depends_on:
+      - vote
+      - result
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - ./healthchecks:/healthchecks
+    healthcheck:
+      test: ["CMD", "sh", "/healthchecks/redis.sh"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    # networks:
+    #   - back-net
+
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      # - ./healthchecks:/healthchecks
+    healthcheck:
+      test: ["CMD", "sh", "/healthchecks/postgres.sh"]
+      # test: ["CMD-SHELL", "pg_isready -U postgres"]      
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    # networks:
+    #   - back-net
+      
+networks:
+  front-net:
+  back-net:
 
 volumes:
   db-data:
